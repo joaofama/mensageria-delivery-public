@@ -1,0 +1,83 @@
+# =================================================================
+# 1. SQL SERVER (Banco de Dados)
+# =================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sqlserver
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: sqlserver
+  template:
+    metadata:
+      labels:
+        app: sqlserver
+    spec:
+      containers:
+      - name: sqlserver
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        ports:
+        - containerPort: 1433
+        env:
+        - name: ACCEPT_EULA
+          value: "Y"
+        - name: MSSQL_SA_PASSWORD
+          value: "DeliveryHub@2026!" # Senha forte para o banco
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sqlserver-service # Nome interno para o Cluster
+spec:
+  type: LoadBalancer # <--- MÁGICA AQUI: Expõe a porta 1433 para o seu Windows automaticamente
+  selector:
+    app: sqlserver
+  ports:
+    - protocol: TCP
+      port: 1433       # Porta que ficará aberta no seu Windows (localhost)
+      targetPort: 1433 # Porta dentro do container
+
+# =================================================================
+# 2. RABBITMQ (Mensageria)
+# =================================================================
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rabbitmq
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rabbitmq
+  template:
+    metadata:
+      labels:
+        app: rabbitmq
+    spec:
+      containers:
+      - name: rabbitmq
+        image: rabbitmq:3-management # Imagem já com painel de gestão
+        ports:
+        - containerPort: 5672 # Porta de comunicação (AMQP)
+        - containerPort: 15672 # Porta do Painel Web
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq-service
+spec:
+  type: LoadBalancer # <--- MÁGICA AQUI: Expõe RabbitMQ e Painel para o seu Windows
+  selector:
+    app: rabbitmq
+  ports:
+    - name: amqp
+      protocol: TCP
+      port: 5672       # Acessível em localhost:5672
+      targetPort: 5672
+    - name: management
+      protocol: TCP
+      port: 15672      # Acessível em http://localhost:15672 (Painel Web)
+      targetPort: 15672

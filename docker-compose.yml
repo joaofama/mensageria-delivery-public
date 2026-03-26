@@ -1,0 +1,208 @@
+﻿version: '3.8'
+
+services:
+  # ==========================================
+  # 1. INFRAESTRUTURA
+  # ==========================================
+  sqldata:
+    image: mcr.microsoft.com/mssql/server:${SQL_VERSION}
+    container_name: deliveryhub.sql
+    environment:
+      - ACCEPT_EULA=Y
+      - SA_PASSWORD=${DB_SA_PASSWORD}
+      - MSSQL_SA_PASSWORD=${DB_SA_PASSWORD}
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlvolume:/var/opt/mssql
+    restart: always
+
+  rabbitmq:
+    image: rabbitmq:${RABBIT_VERSION}
+    container_name: deliveryhub.rabbit
+    environment:
+      - RABBITMQ_DEFAULT_USER=${RABBITMQ_USER}
+      - RABBITMQ_DEFAULT_PASS=${RABBITMQ_PASS}
+    ports:
+      - "15672:15672"
+      - "5672:5672"
+    volumes:
+      - rabbit_data:/var/lib/rabbitmq
+    restart: always
+
+  db-init:
+    image: mcr.microsoft.com/mssql/server:${SQL_VERSION}
+    container_name: deliveryhub.db-init
+    depends_on:
+      - sqldata
+    volumes:
+      - ./Scripts:/tmp/scripts
+    restart: on-failure
+    command: >
+      /bin/bash -c "
+      echo 'Aguardando SQL Server iniciar...';
+      until /opt/mssql-tools18/bin/sqlcmd -S sqldata -U sa -P ${DB_SA_PASSWORD} -C -Q 'SELECT 1' > /dev/null 2>&1; do 
+        echo 'SQL indisponivel. Tentando novamente em 5s...' && sleep 5; 
+      done;
+      echo 'SQL Server conectado! Executando scripts...';
+      /opt/mssql-tools18/bin/sqlcmd -S sqldata -U sa -P ${DB_SA_PASSWORD} -C -i /tmp/scripts/db-init.sql;
+      echo 'Scripts executados com sucesso.';
+      "
+
+  # ==========================================
+  # 2. APIs DE DOMÍNIO
+  # ==========================================
+  deliveryhub.pedidos.api:
+    image: ${DOCKER_REGISTRY-}deliveryhubpedidosapi
+    build:
+      context: .
+      dockerfile: DeliveryHub.Pedidos.API/Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Server=sqldata;Database=DeliveryHub_Pedidos;User Id=sa;Password=${DB_SA_PASSWORD};TrustServerCertificate=True;
+      - RabbitMq__Host=${RABBITMQ_HOST}
+      - RabbitMq__Username=${RABBITMQ_USER}
+      - RabbitMq__Password=${RABBITMQ_PASS}
+    ports:
+      - "5007:8080"
+    depends_on:
+      sqldata:
+        condition: service_started
+      rabbitmq:
+        condition: service_started
+      db-init:
+        condition: service_completed_successfully
+
+  deliveryhub.logistica.api:
+    image: ${DOCKER_REGISTRY-}deliveryhublogisticaapi
+    build:
+      context: .
+      dockerfile: DeliveryHub.Logistica.API/Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Server=sqldata;Database=DeliveryHub_Logistica;User Id=sa;Password=${DB_SA_PASSWORD};TrustServerCertificate=True;
+      - RabbitMq__Host=${RABBITMQ_HOST}
+      - RabbitMq__Username=${RABBITMQ_USER}
+      - RabbitMq__Password=${RABBITMQ_PASS}
+    ports:
+      - "5031:8080"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+
+  deliveryhub.cozinha.api:
+    image: ${DOCKER_REGISTRY-}deliveryhubcozinhaapi
+    build:
+      context: .
+      dockerfile: DeliveryHub.Cozinha.API/Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Server=sqldata;Database=DeliveryHub_Cozinha;User Id=sa;Password=${DB_SA_PASSWORD};TrustServerCertificate=True;
+      - RabbitMq__Host=${RABBITMQ_HOST}
+      - RabbitMq__Username=${RABBITMQ_USER}
+      - RabbitMq__Password=${RABBITMQ_PASS}
+    ports:
+      - "5147:8080"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+
+  deliveryhub.pagamentos.api:
+    image: ${DOCKER_REGISTRY-}deliveryhubpagamentosapi
+    build:
+      context: .
+      dockerfile: DeliveryHub.Pagamentos.API/Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Server=sqldata;Database=DeliveryHub_Pagamentos;User Id=sa;Password=${DB_SA_PASSWORD};TrustServerCertificate=True;
+      - RabbitMq__Host=${RABBITMQ_HOST}
+      - RabbitMq__Username=${RABBITMQ_USER}
+      - RabbitMq__Password=${RABBITMQ_PASS}
+    ports:
+      - "5136:8080"
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+
+  # ==========================================
+  # 3. WORKERS
+  # ==========================================
+  deliveryhub.pedidos.worker:
+    image: ${DOCKER_REGISTRY-}deliveryhubpedidosworker
+    build:
+      context: .
+      dockerfile: DeliveryHub.Pedidos.Worker/Dockerfile
+    environment:
+      - ConnectionStrings__DefaultConnection=Server=sqldata;Database=DeliveryHub_Pedidos;User Id=sa;Password=${DB_SA_PASSWORD};TrustServerCertificate=True;
+      - RabbitMq__Host=${RABBITMQ_HOST}
+      - RabbitMq__Username=${RABBITMQ_USER}
+      - RabbitMq__Password=${RABBITMQ_PASS}
+    depends_on:
+      - sqldata
+      - rabbitmq
+
+  deliveryhub.logistica.worker:
+    image: ${DOCKER_REGISTRY-}deliveryhublogisticaworker
+    build:
+      context: .
+      dockerfile: DeliveryHub.Logistica.Worker/Dockerfile
+    environment:
+      - ConnectionStrings__DefaultConnection=Server=sqldata;Database=DeliveryHub_Logistica;User Id=sa;Password=${DB_SA_PASSWORD};TrustServerCertificate=True;
+      - RabbitMq__Host=${RABBITMQ_HOST}
+      - RabbitMq__Username=${RABBITMQ_USER}
+      - RabbitMq__Password=${RABBITMQ_PASS}
+    depends_on:
+      - sqldata
+      - rabbitmq
+
+  deliveryhub.cozinha.worker:
+    image: ${DOCKER_REGISTRY-}deliveryhubcozinhaworker
+    build:
+      context: .
+      dockerfile: DeliveryHub.Cozinha.Worker/Dockerfile
+    environment:
+      - ConnectionStrings__DefaultConnection=Server=sqldata;Database=DeliveryHub_Cozinha;User Id=sa;Password=${DB_SA_PASSWORD};TrustServerCertificate=True;
+      - RabbitMq__Host=${RABBITMQ_HOST}
+      - RabbitMq__Username=${RABBITMQ_USER}
+      - RabbitMq__Password=${RABBITMQ_PASS}
+    depends_on:
+      - sqldata
+      - rabbitmq
+
+  deliveryhub.pagamentos.worker:
+    image: ${DOCKER_REGISTRY-}deliveryhubpagamentosworker
+    build:
+      context: .
+      dockerfile: DeliveryHub.Pagamentos.Worker/Dockerfile
+    environment:
+      - ConnectionStrings__DefaultConnection=Server=sqldata;Database=DeliveryHub_Pagamentos;User Id=sa;Password=${DB_SA_PASSWORD};TrustServerCertificate=True;
+      - RabbitMq__Host=${RABBITMQ_HOST}
+      - RabbitMq__Username=${RABBITMQ_USER}
+      - RabbitMq__Password=${RABBITMQ_PASS}
+    depends_on:
+      - sqldata
+      - rabbitmq
+
+  # ==========================================
+  # 4. BFF
+  # ==========================================
+  deliveryhub.web.bff:
+    image: ${DOCKER_REGISTRY-}deliveryhubwebbff
+    build:
+      context: .
+      dockerfile: DeliveryHub.Web.BFF/Dockerfile
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - Services__PedidosApi=http://deliveryhub.pedidos.api:8080
+      - Services__LogisticaApi=http://deliveryhub.logistica.api:8080
+      - Services__CozinhaApi=http://deliveryhub.cozinha.api:8080
+      - Services__PagamentoApi=http://deliveryhub.pagamentos.api:8080
+    ports:
+      - "5097:8080"
+    depends_on:
+      - deliveryhub.pedidos.api
+      - deliveryhub.logistica.api
+
+volumes:
+  sqlvolume:
+  rabbit_data:

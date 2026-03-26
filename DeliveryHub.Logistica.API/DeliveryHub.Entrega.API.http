@@ -1,0 +1,6 @@
+@DeliveryHub.Logistica.API_HostAddress = http://localhost:5031
+
+GET {{DeliveryHub.Logistica.API_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

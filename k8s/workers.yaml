@@ -1,0 +1,128 @@
+# =================================================================
+# 1. WORKER DE PEDIDOS
+# =================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pedidos-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pedidos-worker
+  template:
+    metadata:
+      labels:
+        app: pedidos-worker
+    spec:
+      containers:
+      - name: pedidos-worker
+        image: deliveryhub-pedidos-worker:v1
+        imagePullPolicy: Never
+        env:
+        # Aponta para o Service do RabbitMQ no Kubernetes
+        - name: RabbitMq__Host
+          value: "rabbitmq-service"
+        - name: RabbitMq__Username
+          value: "guest" # Padrão da imagem rabbitmq:3-management
+        - name: RabbitMq__Password
+          value: "guest"
+        # Aponta para o Service do SQL Server
+        - name: ConnectionStrings__DefaultConnection
+          value: "Server=sqlserver-service;Database=DeliveryHub_Pedidos;User Id=sa;Password=DeliveryHub@2026!;TrustServerCertificate=True;"
+
+---
+# =================================================================
+# 2. WORKER DE PAGAMENTOS
+# =================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pagamentos-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pagamentos-worker
+  template:
+    metadata:
+      labels:
+        app: pagamentos-worker
+    spec:
+      containers:
+      - name: pagamentos-worker
+        image: deliveryhub-pagamentos-worker:v1
+        imagePullPolicy: Never
+        env:
+        - name: RabbitMq__Host
+          value: "rabbitmq-service"
+        - name: RabbitMq__Username
+          value: "guest"
+        - name: RabbitMq__Password
+          value: "guest"
+        - name: ConnectionStrings__DefaultConnection
+          value: "Server=sqlserver-service;Database=DeliveryHub_Pagamentos;User Id=sa;Password=DeliveryHub@2026!;TrustServerCertificate=True;"
+
+---
+# =================================================================
+# 3. WORKER DE COZINHA
+# =================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cozinha-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cozinha-worker
+  template:
+    metadata:
+      labels:
+        app: cozinha-worker
+    spec:
+      containers:
+      - name: cozinha-worker
+        image: deliveryhub-cozinha-worker:v1
+        imagePullPolicy: Never
+        env:
+        - name: RabbitMq__Host
+          value: "rabbitmq-service"
+        - name: RabbitMq__Username
+          value: "guest"
+        - name: RabbitMq__Password
+          value: "guest"
+        - name: ConnectionStrings__DefaultConnection
+          value: "Server=sqlserver-service;Database=DeliveryHub_Cozinha;User Id=sa;Password=DeliveryHub@2026!;TrustServerCertificate=True;"
+
+---
+# =================================================================
+# 4. WORKER DE LOGÍSTICA
+# =================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: logistica-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: logistica-worker
+  template:
+    metadata:
+      labels:
+        app: logistica-worker
+    spec:
+      containers:
+      - name: logistica-worker
+        image: deliveryhub-logistica-worker:v1
+        imagePullPolicy: Never
+        env:
+        - name: RabbitMq__Host
+          value: "rabbitmq-service"
+        - name: RabbitMq__Username
+          value: "guest"
+        - name: RabbitMq__Password
+          value: "guest"
+        - name: ConnectionStrings__DefaultConnection
+          value: "Server=sqlserver-service;Database=DeliveryHub_Logistica;User Id=sa;Password=DeliveryHub@2026!;TrustServerCertificate=True;"

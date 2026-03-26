@@ -1,0 +1,20 @@
+docker run -d `
+  --name rabbit-local `
+  -p 15672:15672 -p 5672:5672 `
+  -v C:\Projetos\Data\RabbitMQ:/var/lib/rabbitmq `
+  --restart always `
+  rabbitmq:3-management
+
+
+
+docker run -d --name rabbit-local -p 15672:15672 -p 5672:5672 --restart always rabbitmq:3-management
+
+
+Acesse o Painel de Controle
+O RabbitMQ possui uma interface web para monitoramento. Abra o seu navegador e acesse:
+
+URL: http://localhost:15672
+
+Usuário: guest
+
+Senha: guest

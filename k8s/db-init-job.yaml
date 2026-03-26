@@ -1,0 +1,37 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-init-job
+spec:
+  template:
+    spec:
+      containers:
+      - name: db-init
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        command: ["/bin/bash", "-c"]
+        args:
+          - |
+            echo "⏳ Aguardando SQL Server ficar online..."
+            # Tenta conectar no banco (host: sqlserver-service) até conseguir
+            until /opt/mssql-tools18/bin/sqlcmd -S sqlserver-service -U sa -P $SA_PASSWORD -C -Q 'SELECT 1' > /dev/null 2>&1; do 
+              echo "SQL ainda indisponível. Tentando em 5s..."
+              sleep 5
+            done
+            
+            echo "✅ SQL Server conectado! Rodando scripts..."
+            # Executa o script principal que deve chamar os outros (01, 02, etc)
+            # Como montamos a pasta toda, todos os arquivos .sql estarão lá
+            /opt/mssql-tools18/bin/sqlcmd -S sqlserver-service -U sa -P $SA_PASSWORD -C -i /tmp/scripts/db-init.sql
+            
+            echo "🚀 Scripts executados com sucesso!"
+        env:
+        - name: SA_PASSWORD
+          value: "DeliveryHub@2026!" # A mesma senha do infrastructure.yaml
+        volumeMounts:
+        - name: scripts-volume
+          mountPath: /tmp/scripts # Onde os arquivos aparecem dentro do container
+      volumes:
+      - name: scripts-volume
+        configMap:
+          name: db-scripts # O ConfigMap que você acabou de criar
+      restartPolicy: OnFailure

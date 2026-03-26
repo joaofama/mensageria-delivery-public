@@ -1,0 +1,12 @@
+Como rodar pela primeira vez:
+Certifique-se de que o seu arquivo .env está na mesma pasta.
+
+No terminal, execute:
+
+docker-compose up -d --build
+
+Acompanhe a criação do banco:
+
+PowerShell
+
+docker logs deliveryhub.db-init -f

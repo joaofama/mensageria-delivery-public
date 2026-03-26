@@ -1,0 +1,192 @@
+# =================================================================
+# 1. PEDIDOS API
+# =================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pedidos-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pedidos-api
+  template:
+    metadata:
+      labels:
+        app: pedidos-api
+    spec:
+      containers:
+      - name: pedidos-api
+        image: deliveryhub-pedidos:v1
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+        env:
+        - name: ASPNETCORE_ENVIRONMENT
+          value: "Development"
+        # Configuração do RabbitMQ (Aponta para o Service)
+        - name: RabbitMq__Host
+          value: "rabbitmq-service"
+        - name: RabbitMq__Username
+          value: "guest"
+        - name: RabbitMq__Password
+          value: "guest"
+        # Configuração do Banco (Aponta para o Service)
+        - name: ConnectionStrings__DefaultConnection
+          value: "Server=sqlserver-service;Database=DeliveryHub_Pedidos;User Id=sa;Password=DeliveryHub@2026!;TrustServerCertificate=True;"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pedidos-service
+spec:
+  selector:
+    app: pedidos-api
+  ports:
+    - protocol: TCP
+      port: 5007
+      targetPort: 8080
+
+# =================================================================
+# 2. PAGAMENTOS API
+# =================================================================
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pagamentos-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: pagamentos-api
+  template:
+    metadata:
+      labels:
+        app: pagamentos-api
+    spec:
+      containers:
+      - name: pagamentos-api
+        image: deliveryhub-pagamentos:v1
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+        env:
+        - name: ASPNETCORE_ENVIRONMENT
+          value: "Development"
+        - name: RabbitMq__Host
+          value: "rabbitmq-service"
+        - name: RabbitMq__Username
+          value: "guest"
+        - name: RabbitMq__Password
+          value: "guest"
+        - name: ConnectionStrings__DefaultConnection
+          value: "Server=sqlserver-service;Database=DeliveryHub_Pagamentos;User Id=sa;Password=DeliveryHub@2026!;TrustServerCertificate=True;"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pagamento-service
+spec:
+  selector:
+    app: pagamentos-api
+  ports:
+    - protocol: TCP
+      port: 5136
+      targetPort: 8080
+
+# =================================================================
+# 3. COZINHA API
+# =================================================================
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cozinha-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cozinha-api
+  template:
+    metadata:
+      labels:
+        app: cozinha-api
+    spec:
+      containers:
+      - name: cozinha-api
+        image: deliveryhub-cozinha:v1
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+        env:
+        - name: ASPNETCORE_ENVIRONMENT
+          value: "Development"
+        - name: RabbitMq__Host
+          value: "rabbitmq-service"
+        - name: RabbitMq__Username
+          value: "guest"
+        - name: RabbitMq__Password
+          value: "guest"
+        - name: ConnectionStrings__DefaultConnection
+          value: "Server=sqlserver-service;Database=DeliveryHub_Cozinha;User Id=sa;Password=DeliveryHub@2026!;TrustServerCertificate=True;"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cozinha-service
+spec:
+  selector:
+    app: cozinha-api
+  ports:
+    - protocol: TCP
+      port: 5147
+      targetPort: 8080
+
+# =================================================================
+# 4. LOGÍSTICA API
+# =================================================================
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: logistica-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: logistica-api
+  template:
+    metadata:
+      labels:
+        app: logistica-api
+    spec:
+      containers:
+      - name: logistica-api
+        image: deliveryhub-logistica:v1
+        imagePullPolicy: Never
+        ports:
+        - containerPort: 8080
+        env:
+        - name: ASPNETCORE_ENVIRONMENT
+          value: "Development"
+        - name: RabbitMq__Host
+          value: "rabbitmq-service"
+        - name: RabbitMq__Username
+          value: "guest"
+        - name: RabbitMq__Password
+          value: "guest"
+        - name: ConnectionStrings__DefaultConnection
+          value: "Server=sqlserver-service;Database=DeliveryHub_Logistica;User Id=sa;Password=DeliveryHub@2026!;TrustServerCertificate=True;"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: logistica-service
+spec:
+  selector:
+    app: logistica-api
+  ports:
+    - protocol: TCP
+      port: 5031
+      targetPort: 8080

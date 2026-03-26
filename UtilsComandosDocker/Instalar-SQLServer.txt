@@ -1,0 +1,29 @@
+docker run -e "ACCEPT_EULA=Y" `
+  -e "MSSQL_SA_PASSWORD=DeliveryHub@2026!" `
+  -p 1433:1433 `
+  --name sql-local `
+  -d mcr.microsoft.com/mssql/server:2019-latest
+
+
+
+Apos instalar.
+
+Conecte no SSMS:
+
+Server: 127.0.0.1,1433
+
+Login: sa
+
+Senha: DeliveryHub@2026!
+
+(Não esqueça do Trust Server Certificate nas Options).
+
+Execute os Scripts:
+
+Abra o seu arquivo db-init.sql.
+
+Ative o Modo SQLCMD (Menu Query > SQLCMD Mode).
+
+Importante: Verifique se os caminhos no script apontam para o seu Windows (Ex: :r C:\Projetos\DeliveryHub\Scripts\01_Pedidos.sql).
+
+Aperte F5.

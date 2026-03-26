@@ -1,0 +1,6 @@
+@DeliveryHub.Cozinha.API_HostAddress = http://localhost:5147
+
+GET {{DeliveryHub.Cozinha.API_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

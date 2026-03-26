@@ -1,0 +1,6 @@
+@DeliveryHub.Web.BFF_HostAddress = http://localhost:5097
+
+GET {{DeliveryHub.Web.BFF_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

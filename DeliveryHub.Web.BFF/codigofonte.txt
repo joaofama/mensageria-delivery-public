@@ -1,0 +1,1152 @@
+Program.cs:
+using DeliveryHub.Web.BFF.Integrations;
+using DeliveryHub.Web.BFF.Integrations.Interfaces;
+using DeliveryHub.Web.BFF.Services;
+using DeliveryHub.Web.BFF.Services.Interfaces;
+using Polly;
+using Polly.Extensions.Http;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// Adiciona suporte a Controllers e JSON
+builder.Services.AddControllers();
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
+
+// =================================================================
+// DEFINI��O DAS POL�TICAS DE RESILI�NCIA (POLLY)
+// =================================================================
+
+// 1. Pol�tica de Retry: Tenta 3 vezes com espera exponencial (2s, 4s, 8s)
+var retryPolicy = HttpPolicyExtensions
+    .HandleTransientHttpError() // Trata erros 5xx ou 408 (timeout)
+    .WaitAndRetryAsync(3, retryAttempt => TimeSpan.FromSeconds(Math.Pow(2, retryAttempt)));
+
+// 2. Pol�tica de Circuit Breaker: Se houver 5 falhas seguidas, 
+// "abre o circuito" por 30 segundos e n�o envia mais nada para o servi�o.
+var circuitBreakerPolicy = HttpPolicyExtensions
+    .HandleTransientHttpError()
+    .CircuitBreakerAsync(5, TimeSpan.FromSeconds(30));
+
+// =================================================================
+// REGISTRO DOS CLIENTS HTTP (Com Pol�ticas Aplicadas)
+// =================================================================
+
+// 1. PEDIDOS
+builder.Services.AddHttpClient<IPedidoClient, PedidoClient>(c =>
+{
+    var url = builder.Configuration["Services:PedidosApi"] ?? "http://localhost:5007";
+    c.BaseAddress = new Uri(url);
+})
+.AddPolicyHandler(retryPolicy)
+.AddPolicyHandler(circuitBreakerPolicy);
+
+// 2. PAGAMENTOS
+builder.Services.AddHttpClient<IPagamentoClient, PagamentoClient>(c =>
+{
+    var url = builder.Configuration["Services:PagamentoApi"] ?? "http://localhost:5136";
+    c.BaseAddress = new Uri(url);
+})
+.AddPolicyHandler(retryPolicy)
+.AddPolicyHandler(circuitBreakerPolicy);
+
+// 3. COZINHA
+builder.Services.AddHttpClient<ICozinhaClient, CozinhaClient>(c =>
+{
+    var url = builder.Configuration["Services:CozinhaApi"] ?? "http://localhost:5147";
+    c.BaseAddress = new Uri(url);
+})
+.AddPolicyHandler(retryPolicy)
+.AddPolicyHandler(circuitBreakerPolicy);
+
+// 4. LOG�STICA
+builder.Services.AddHttpClient<ILogisticaClient, LogisticaClient>(c =>
+{
+    var url = builder.Configuration["Services:LogisticaApi"] ?? "http://localhost:5031";
+    c.BaseAddress = new Uri(url);
+})
+.AddPolicyHandler(retryPolicy)
+.AddPolicyHandler(circuitBreakerPolicy);
+
+// =================================================================
+// INJE��O DE DEPEND�NCIA DOS SERVI�OS
+// =================================================================
+builder.Services.AddScoped<IPedidoService, PedidoService>();
+builder.Services.AddScoped<IPagamentoService, PagamentoService>();
+builder.Services.AddScoped<ICozinhaService, CozinhaService>();
+builder.Services.AddScoped<ILogisticaService, LogisticaService>();
+builder.Services.AddScoped<IDashboardService, DashboardService>();
+
+
+var app = builder.Build();
+
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
+
+app.UseHttpsRedirection();
+app.UseAuthorization();
+
+app.MapControllers();
+
+app.Run();
+
+
+Controllers\CozinhaController.cs:
+using DeliveryHub.Web.BFF.Services.Interfaces;
+using Microsoft.AspNetCore.Mvc;
+
+namespace DeliveryHub.Web.BFF.Controllers
+{
+    [ApiController]
+    [Route("api/web/cozinha")]
+    public class CozinhaController : ControllerBase
+    {
+        private readonly ICozinhaService _cozinhaService;
+        private readonly ILogger<CozinhaController> _logger;
+
+        public CozinhaController(ICozinhaService cozinhaService, ILogger<CozinhaController> logger)
+        {
+            _cozinhaService = cozinhaService;
+            _logger = logger;
+        }
+
+        [HttpGet("fila")]
+        public async Task<IActionResult> GetFila()
+        {
+            _logger.LogInformation("BFF: Requisição recebida para listar a fila da cozinha.");
+
+            var fila = await _cozinhaService.ObterFilaTrabalhoAsync();
+            return Ok(fila);
+        }
+
+        [HttpPost("iniciar/{pedidoId}")]
+        public async Task<IActionResult> Iniciar(Guid pedidoId)
+        {
+            _logger.LogInformation("BFF: Requisição recebida para INICIAR preparo do pedido {PedidoId}.", pedidoId);
+
+            var sucesso = await _cozinhaService.IniciarPreparoAsync(pedidoId);
+
+            if (!sucesso)
+            {
+                _logger.LogWarning("BFF: Não foi possível processar o início de preparo do pedido {PedidoId}.", pedidoId);
+                return BadRequest("Erro ao iniciar preparo no microsserviço de Cozinha.");
+            }
+
+            return Ok(new { mensagem = "Preparo iniciado com sucesso." });
+        }
+
+        [HttpPost("finalizar/{pedidoId}")]
+        public async Task<IActionResult> Finalizar(Guid pedidoId)
+        {
+            _logger.LogInformation("BFF: Requisição recebida para FINALIZAR preparo do pedido {PedidoId}.", pedidoId);
+
+            var sucesso = await _cozinhaService.FinalizarPreparoAsync(pedidoId);
+
+            if (!sucesso)
+            {
+                _logger.LogWarning("BFF: Não foi possível processar a finalização do preparo do pedido {PedidoId}.", pedidoId);
+                return BadRequest("Erro ao finalizar preparo no microsserviço de Cozinha.");
+            }
+
+            return Ok(new { mensagem = "Preparo finalizado com sucesso." });
+        }
+    }
+}
+
+
+Controllers\DashboardController.cs:
+using DeliveryHub.Web.BFF.DTOs;
+using DeliveryHub.Web.BFF.Services.Interfaces;
+using Microsoft.AspNetCore.Mvc;
+
+namespace DeliveryHub.Web.BFF.Controllers;
+
+[ApiController]
+[Route("api/web/dashboard")]
+public class DashboardController : ControllerBase
+{
+    private readonly IDashboardService _dashboardService;
+    private readonly ILogger<DashboardController> _logger;
+
+    public DashboardController(IDashboardService dashboardService, ILogger<DashboardController> logger)
+    {
+        _dashboardService = dashboardService;
+        _logger = logger;
+    }
+
+    /// <summary>
+    /// Obtém a visão consolidada de um pedido (Dados do Pedido + Dados de Logística)
+    /// </summary>
+    [HttpGet("{pedidoId}")]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(EntregaDetalhadaDTO))]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetStatusDetalhado(Guid pedidoId)
+    {
+        _logger.LogInformation("BFF: Requisição recebida no Dashboard para o pedido {PedidoId}.", pedidoId);
+
+        var resultado = await _dashboardService.ObterDadosConsolidadosAsync(pedidoId);
+
+        if (resultado == null)
+        {
+            _logger.LogWarning("BFF: Dashboard não conseguiu consolidar dados para o pedido {PedidoId}. Pedido inexistente ou falha na agregação.", pedidoId);
+            return NotFound(new { message = "Dados do pedido não localizados ou indisponíveis no momento." });
+        }
+
+        _logger.LogInformation("BFF: Dados do Dashboard para o pedido {PedidoId} retornados com sucesso.", pedidoId);
+
+        return Ok(resultado);
+    }
+}
+
+
+Controllers\LogisticaController.cs:
+using DeliveryHub.Web.BFF.Request;
+using DeliveryHub.Web.BFF.Services.Interfaces;
+using Microsoft.AspNetCore.Mvc;
+
+namespace DeliveryHub.Web.BFF.Controllers;
+
+[ApiController]
+[Route("api/web/logistica")]
+public class LogisticaController : ControllerBase
+{
+    private readonly ILogisticaService _logisticaService;
+    private readonly ILogger<LogisticaController> _logger;
+
+    public LogisticaController(ILogisticaService logisticaService, ILogger<LogisticaController> logger)
+    {
+        _logisticaService = logisticaService;
+        _logger = logger;
+    }
+
+    /// <summary>
+    /// Consulta o status de logística/entrega de um pedido.
+    /// </summary>
+    [HttpGet("status/{pedidoId}")]
+    public async Task<IActionResult> GetStatusEntrega(Guid pedidoId)
+    {
+        _logger.LogInformation("BFF: Recebida consulta de status de logística para o pedido {PedidoId}.", pedidoId);
+
+        var response = await _logisticaService.ObterStatusEntregaAsync(pedidoId);
+
+        if (response == null)
+        {
+            _logger.LogInformation("BFF: Logística para o pedido {PedidoId} ainda não foi iniciada ou não existe.", pedidoId);
+            return NotFound(new
+            {
+                mensagem = "Entrega ainda não iniciada ou não encontrada para este pedido.",
+                status = "Aguardando"
+            });
+        }
+
+        return Ok(response);
+    }
+
+    /// <summary>
+    /// Atualiza o status da entrega (ex: Saiu para entrega, Entregue).
+    /// </summary>
+    [HttpPost("atualizar-status")]
+    public async Task<IActionResult> AtualizarStatus([FromBody] AtualizarStatusRequest request)
+    {
+        _logger.LogInformation("BFF: Recebida solicitação para atualizar status logístico do pedido {PedidoId} para {NovoStatus}.",
+            request.PedidoId, request.NovoStatus);
+
+        var sucesso = await _logisticaService.AtualizarStatusEntregaAsync(request.PedidoId, request.NovoStatus);
+
+        if (!sucesso)
+        {
+            _logger.LogWarning("BFF: Falha ao atualizar status logístico do pedido {PedidoId} via microsserviço.", request.PedidoId);
+            return BadRequest(new { mensagem = "Não foi possível atualizar o status da entrega no microsserviço de logística." });
+        }
+
+        _logger.LogInformation("BFF: Status logístico do pedido {PedidoId} atualizado com sucesso.", request.PedidoId);
+        return Ok(new { mensagem = "Status da entrega atualizado com sucesso!" });
+    }
+}
+
+
+Controllers\PagamentosController.cs:
+using DeliveryHub.Web.BFF.Services.Interfaces;
+using Microsoft.AspNetCore.Mvc;
+
+namespace DeliveryHub.Web.BFF.Controllers
+{
+    [ApiController]
+    [Route("api/web/pagamentos")]
+    public class PagamentosController : ControllerBase
+    {
+        private readonly IPagamentoService _pagamentoService;
+        private readonly ILogger<PagamentosController> _logger;
+
+        public PagamentosController(IPagamentoService pagamentoService, ILogger<PagamentosController> logger)
+        {
+            _pagamentoService = pagamentoService;
+            _logger = logger;
+        }
+
+        /// <summary>
+        /// Confirma manualmente o pagamento de um pedido (Simulação de Gateway/Admin).
+        /// </summary>
+        [HttpPost("{id}/confirmar")]
+        public async Task<IActionResult> Confirmar(Guid id)
+        {
+            _logger.LogInformation("BFF: Recebida solicitação de confirmação para o pagamento {PagamentoId}.", id);
+
+            var sucesso = await _pagamentoService.ConfirmarPagamentoAsync(id);
+
+            if (!sucesso)
+            {
+                _logger.LogWarning("BFF: Não foi possível processar a confirmação do pagamento {PagamentoId}.", id);
+                return BadRequest("Erro ao confirmar pagamento no microsserviço de Pagamentos.");
+            }
+
+            _logger.LogInformation("BFF: Pagamento {PagamentoId} confirmado com sucesso via BFF.", id);
+
+            return Ok(new { mensagem = "Solicitação de confirmação enviada com sucesso!" });
+        }
+    }
+}
+
+
+Controllers\PedidosController.cs:
+using DeliveryHub.Web.BFF.DTOs;
+using DeliveryHub.Web.BFF.Services.Interfaces;
+using Microsoft.AspNetCore.Mvc;
+
+namespace DeliveryHub.Web.BFF.Controllers;
+
+[ApiController]
+[Route("api/web/pedidos")]
+public class PedidosController : ControllerBase
+{
+    private readonly IPedidoService _pedidoService;
+    private readonly ILogger<PedidosController> _logger;
+
+    public PedidosController(IPedidoService pedidoService, ILogger<PedidosController> logger)
+    {
+        _pedidoService = pedidoService;
+        _logger = logger;
+    }
+
+    /// <summary>
+    /// Inicia a criação de um novo pedido no ecossistema DeliveryHub.
+    /// </summary>
+    [HttpPost]
+    public async Task<IActionResult> CriarPedido([FromBody] CriarPedidoDTO command)
+    {
+        _logger.LogInformation("BFF: Recebida solicitação de novo pedido para o cliente {ClienteNome}.", command.ClienteNome);
+
+        var pedidoId = await _pedidoService.CriarPedidoAsync(command);
+
+        if (pedidoId == null)
+        {
+            _logger.LogWarning("BFF: Falha ao processar criação de pedido para o cliente {ClienteNome}.", command.ClienteNome);
+            return BadRequest("Não foi possível processar o pedido na API de origem. Verifique os dados e tente novamente.");
+        }
+
+        _logger.LogInformation("BFF: Pedido {PedidoId} criado com sucesso. Redirecionando para o Dashboard.", pedidoId);
+
+        // Retorna 201 Created indicando onde os detalhes do pedido podem ser consultados
+        return CreatedAtAction(
+            "GetStatusDetalhado",
+            "Dashboard",
+            new { pedidoId = pedidoId },
+            new { id = pedidoId, mensagem = "Pedido criado com sucesso!" }
+        );
+    }
+}
+
+
+DTOs\CriarPedidoDTO.cs:
+using System.ComponentModel.DataAnnotations;
+
+namespace DeliveryHub.Web.BFF.DTOs
+{
+    public class CriarPedidoDTO
+    {
+        [Required(ErrorMessage = "O nome do cliente é obrigatório.")]
+        [StringLength(100, MinimumLength = 3, ErrorMessage = "O nome deve ter entre 3 e 100 caracteres.")]
+        public string ClienteNome { get; set; }
+
+        [Required(ErrorMessage = "O endereço de entrega é obrigatório.")]
+        public string EnderecoEntrega { get; set; }
+
+        [Required(ErrorMessage = "O método de pagamento deve ser informado.")]
+        [Range(1, 10, ErrorMessage = "Método de pagamento inválido.")]
+        public int MetodoPagamento { get; set; }
+
+        [Required]
+        [MinLength(1, ErrorMessage = "O pedido deve conter pelo menos um item.")]
+        public List<ItemPedidoDTO> Itens { get; set; }
+    }
+
+    public class ItemPedidoDTO
+    {
+        [Required(ErrorMessage = "O ID do produto é obrigatório.")]
+        public Guid ProdutoId { get; set; }
+
+        [Required(ErrorMessage = "O nome do produto é obrigatório.")]
+        public string NomeProduto { get; set; }
+
+        [Required]
+        [Range(0.01, 10000, ErrorMessage = "O preço unitário deve ser maior que zero.")]
+        public decimal PrecoUnitario { get; set; }
+
+        [Required]
+        [Range(1, 100, ErrorMessage = "A quantidade deve ser entre 1 e 100.")]
+        public int Quantidade { get; set; }
+    }
+}
+
+
+DTOs\EntregaDetalhadaDTO.cs:
+namespace DeliveryHub.Web.BFF.DTOs;
+
+public record EntregaDetalhadaDTO(
+    Guid PedidoId,
+    string Cliente,
+    decimal ValorTotal,
+    string StatusPedido,    // Ex: "Pago"
+    string StatusEntrega,   // Ex: "3-Entregue"
+    string? Entregador,     // Ex: "Ana Ciclista"
+    string Endereco,
+    DateTime? HorarioSaida, // Coluna 'Saida' do seu SQL
+    DateTime? HorarioChegada // Coluna 'Chegada' do seu SQL
+);
+
+
+Integrations\CozinhaClient.cs:
+using DeliveryHub.Web.BFF.Integrations.Interfaces;
+using DeliveryHub.Web.BFF.Integrations.Responses;
+
+namespace DeliveryHub.Web.BFF.Integrations
+{
+    public class CozinhaClient : ICozinhaClient
+    {
+        private readonly HttpClient _httpClient;
+        private readonly ILogger<CozinhaClient> _logger;
+
+        public CozinhaClient(HttpClient httpClient, ILogger<CozinhaClient> logger)
+        {
+            _httpClient = httpClient;
+            _logger = logger;
+        }
+
+        public async Task<IEnumerable<CozinhaFilaResponse>> ObterFilaTrabalho()
+        {
+            try
+            {
+                _logger.LogInformation("BFF: Solicitando fila de trabalho à API de Cozinha.");
+
+                var response = await _httpClient.GetFromJsonAsync<IEnumerable<CozinhaFilaResponse>>("api/pedidos-cozinha/fila");
+
+                return response ?? Enumerable.Empty<CozinhaFilaResponse>();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "BFF: Erro ao obter fila de trabalho da cozinha.");
+                throw;
+            }
+        }
+
+        public async Task<bool> IniciarPreparo(Guid pedidoId)
+        {
+            _logger.LogInformation("BFF: Solicitando início de preparo para o pedido {PedidoId}.", pedidoId);
+
+            var response = await _httpClient.PostAsync($"api/pedidos-cozinha/{pedidoId}/iniciar", null);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("BFF: Falha ao iniciar preparo do pedido {PedidoId}. Status: {StatusCode}",
+                    pedidoId, response.StatusCode);
+                return false;
+            }
+
+            _logger.LogInformation("BFF: Preparo iniciado com sucesso para o pedido {PedidoId}.", pedidoId);
+            return true;
+        }
+
+        public async Task<bool> FinalizarPreparo(Guid pedidoId)
+        {
+            _logger.LogInformation("BFF: Solicitando finalização de preparo para o pedido {PedidoId}.", pedidoId);
+
+            var response = await _httpClient.PostAsync($"api/pedidos-cozinha/{pedidoId}/finalizar", null);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("BFF: Falha ao finalizar preparo do pedido {PedidoId}. Status: {StatusCode}",
+                    pedidoId, response.StatusCode);
+                return false;
+            }
+
+            _logger.LogInformation("BFF: Preparo finalizado com sucesso para o pedido {PedidoId}.", pedidoId);
+            return true;
+        }
+    }
+}
+
+
+Integrations\LogisticaClient.cs:
+using DeliveryHub.Web.BFF.Integrations.Interfaces;
+using DeliveryHub.Web.BFF.Integrations.Responses;
+
+namespace DeliveryHub.Web.BFF.Integrations;
+
+public class LogisticaClient : ILogisticaClient
+{
+    private readonly HttpClient _httpClient;
+    private readonly ILogger<LogisticaClient> _logger;
+
+    public LogisticaClient(HttpClient httpClient, ILogger<LogisticaClient> logger)
+    {
+        _httpClient = httpClient;
+        _logger = logger;
+    }
+
+    public async Task<LogisticaResponse?> ObterStatusEntregaAsync(Guid pedidoId)
+    {
+        try
+        {
+            _logger.LogInformation("BFF: Consultando status de entrega para o pedido {PedidoId}.", pedidoId);
+
+            var response = await _httpClient.GetFromJsonAsync<LogisticaResponse>($"api/entregas/pedido/{pedidoId}");
+
+            _logger.LogInformation("BFF: Status de entrega recuperado com sucesso para o pedido {PedidoId}.", pedidoId);
+            return response;
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            // Este é um log de informação, pois é um cenário de negócio comum (entrega ainda não criada)
+            _logger.LogInformation("BFF: Entrega ainda não localizada para o pedido {PedidoId} (404 Not Found).", pedidoId);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "BFF: Erro inesperado ao consultar logística do pedido {PedidoId}.", pedidoId);
+            throw;
+        }
+    }
+
+    public async Task<bool> AtualizarStatusEntregaAsync(Guid pedidoId, int novoStatus)
+    {
+        try
+        {
+            _logger.LogInformation("BFF: Solicitando atualização de status de entrega para {NovoStatus} no pedido {PedidoId}.",
+                novoStatus, pedidoId);
+
+            var response = await _httpClient.PostAsJsonAsync($"api/entregas/{pedidoId}/status", new { status = novoStatus });
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("BFF: Falha ao atualizar status de entrega do pedido {PedidoId}. Status Code: {StatusCode}",
+                    pedidoId, response.StatusCode);
+                return false;
+            }
+
+            _logger.LogInformation("BFF: Status de entrega do pedido {PedidoId} atualizado com sucesso.", pedidoId);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "BFF: Erro ao tentar atualizar status de entrega do pedido {PedidoId}.", pedidoId);
+            return false;
+        }
+    }
+}
+
+
+Integrations\PagamentoClient.cs:
+using DeliveryHub.Web.BFF.Integrations.Interfaces;
+
+namespace DeliveryHub.Web.BFF.Integrations
+{
+    public class PagamentoClient : IPagamentoClient
+    {
+        private readonly HttpClient _httpClient;
+        private readonly ILogger<PagamentoClient> _logger;
+
+        public PagamentoClient(HttpClient httpClient, ILogger<PagamentoClient> logger)
+        {
+            _httpClient = httpClient;
+            _logger = logger;
+        }
+
+        public async Task<bool> ConfirmarPagamento(Guid pagamentoId)
+        {
+            try
+            {
+                _logger.LogInformation("BFF: Solicitando confirmação de pagamento para o ID {PagamentoId}.", pagamentoId);
+
+                // Enviamos um objeto vazio conforme o padrão da sua API
+                var response = await _httpClient.PostAsJsonAsync($"/api/pagamentos/{pagamentoId}/confirmar", new { });
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    _logger.LogWarning("BFF: Falha ao confirmar pagamento {PagamentoId}. Status Code: {StatusCode}",
+                        pagamentoId, response.StatusCode);
+                    return false;
+                }
+
+                _logger.LogInformation("BFF: Pagamento {PagamentoId} confirmado com sucesso na API de origem.", pagamentoId);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "BFF: Erro crítico ao tentar confirmar o pagamento {PagamentoId}.", pagamentoId);
+                return false;
+            }
+        }
+    }
+}
+
+
+Integrations\PedidoClient.cs:
+using DeliveryHub.Web.BFF.DTOs;
+using DeliveryHub.Web.BFF.Integrations.Interfaces;
+using DeliveryHub.Web.BFF.Integrations.Responses;
+
+namespace DeliveryHub.Web.BFF.Integrations;
+
+public class PedidoClient : IPedidoClient
+{
+    private readonly HttpClient _httpClient;
+    private readonly ILogger<PedidoClient> _logger;
+
+    public PedidoClient(HttpClient httpClient, ILogger<PedidoClient> logger)
+    {
+        _httpClient = httpClient;
+        _logger = logger;
+    }
+
+    public async Task<PedidoResponse?> GetPedidoAsync(Guid id)
+    {
+        try
+        {
+            _logger.LogInformation("BFF: Iniciando busca do pedido {PedidoId} na API de Pedidos.", id);
+
+            var response = await _httpClient.GetFromJsonAsync<PedidoResponse>($"api/pedidos/{id}");
+
+            _logger.LogInformation("BFF: Pedido {PedidoId} recuperado com sucesso.", id);
+            return response;
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            _logger.LogWarning("BFF: Pedido {PedidoId} não localizado (404 Not Found).", id);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "BFF: Falha ao tentar obter detalhes do pedido {PedidoId}.", id);
+            throw;
+        }
+    }
+
+    public async Task<Guid?> PostPedidoAsync(CriarPedidoDTO pedido)
+    {
+        try
+        {
+            _logger.LogInformation("BFF: Enviando novo pedido para a API de Pedidos para o cliente {ClienteNome}.",
+                pedido.ClienteNome);
+
+            var response = await _httpClient.PostAsJsonAsync("api/pedidos", pedido);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var erroDetalhado = await response.Content.ReadAsStringAsync();
+                _logger.LogError("BFF: Erro ao criar pedido. Status: {StatusCode} - Detalhe: {Erro}",
+                    response.StatusCode, erroDetalhado);
+                return null;
+            }
+
+            var pedidoId = await response.Content.ReadFromJsonAsync<Guid>();
+            _logger.LogInformation("BFF: Pedido registrado com sucesso. ID Gerado: {PedidoId}.", pedidoId);
+
+            return pedidoId;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "BFF: Erro crítico de rede ou processamento ao postar novo pedido.");
+            return null;
+        }
+    }
+}
+
+
+Request\AtualizarStatusRequest.cs:
+namespace DeliveryHub.Web.BFF.Request
+{
+    public record AtualizarStatusRequest(Guid PedidoId, int NovoStatus);
+}
+
+
+
+Services\CozinhaService.cs:
+using DeliveryHub.Web.BFF.Integrations.Interfaces;
+using DeliveryHub.Web.BFF.Integrations.Responses;
+using DeliveryHub.Web.BFF.Services.Interfaces;
+
+namespace DeliveryHub.Web.BFF.Services;
+
+public class CozinhaService : ICozinhaService
+{
+    private readonly ICozinhaClient _cozinhaClient;
+    private readonly ILogger<CozinhaService> _logger;
+
+    public CozinhaService(ICozinhaClient cozinhaClient, ILogger<CozinhaService> logger)
+    {
+        _cozinhaClient = cozinhaClient;
+        _logger = logger;
+    }
+
+    public async Task<IEnumerable<CozinhaFilaResponse>> ObterFilaTrabalhoAsync()
+    {
+        _logger.LogInformation("BFF: Solicitando atualização da fila de trabalho da cozinha.");
+        return await _cozinhaClient.ObterFilaTrabalho();
+    }
+
+    public async Task<bool> IniciarPreparoAsync(Guid pedidoId)
+    {
+        _logger.LogInformation("BFF: Processando comando para INICIAR preparo do pedido {PedidoId}.", pedidoId);
+        return await _cozinhaClient.IniciarPreparo(pedidoId);
+    }
+
+    public async Task<bool> FinalizarPreparoAsync(Guid pedidoId)
+    {
+        _logger.LogInformation("BFF: Processando comando para FINALIZAR preparo do pedido {PedidoId}.", pedidoId);
+        return await _cozinhaClient.FinalizarPreparo(pedidoId);
+    }
+}
+
+
+Services\DashboardService.cs:
+using DeliveryHub.Web.BFF.DTOs;
+using DeliveryHub.Web.BFF.Integrations.Interfaces;
+using DeliveryHub.Web.BFF.Services.Interfaces;
+
+namespace DeliveryHub.Web.BFF.Services;
+
+public class DashboardService : IDashboardService
+{
+    private readonly IPedidoClient _pedidoClient;
+    private readonly ILogisticaClient _logisticaClient;
+    private readonly ILogger<DashboardService> _logger;
+
+    public DashboardService(
+        IPedidoClient pedidoClient,
+        ILogisticaClient logisticaClient,
+        ILogger<DashboardService> logger)
+    {
+        _pedidoClient = pedidoClient;
+        _logisticaClient = logisticaClient;
+        _logger = logger;
+    }
+
+    public async Task<EntregaDetalhadaDTO?> ObterDadosConsolidadosAsync(Guid pedidoId)
+    {
+        _logger.LogInformation("BFF: Iniciando consolidação de dados para o Dashboard. Pedido: {PedidoId}", pedidoId);
+
+        try
+        {
+            // 1. Dispara as requisições em paralelo
+            var pedidoTask = _pedidoClient.GetPedidoAsync(pedidoId);
+            var logisticaTask = _logisticaClient.ObterStatusEntregaAsync(pedidoId);
+
+            // 2. Aguarda ambas terminarem
+            await Task.WhenAll(pedidoTask, logisticaTask);
+
+            // Recuperando os resultados de forma segura
+            var pedido = await pedidoTask;
+            var logistica = await logisticaTask;
+
+            // 3. Validação: O Pedido é mandatório.
+            if (pedido == null)
+            {
+                _logger.LogWarning("BFF: Agregação abortada. Pedido {PedidoId} não encontrado na base de origem.", pedidoId);
+                return null;
+            }
+
+            if (logistica == null)
+            {
+                _logger.LogInformation("BFF: Pedido {PedidoId} localizado, mas sem dados de logística vinculados ainda.", pedidoId);
+            }
+
+            // 4. Montagem do DTO (Agregação Inteligente)
+            _logger.LogInformation("BFF: Dados consolidados com sucesso para o pedido {PedidoId}.", pedidoId);
+
+            return new EntregaDetalhadaDTO(
+                pedido.Id,
+                pedido.ClienteNome,
+                pedido.ValorTotal,
+                pedido.Status,
+
+                // Logística (Status): Fallback para o estado inicial
+                logistica?.Status ?? "Aguardando Alocação",
+
+                // Entregador: Fallback informativo
+                logistica?.NomeEntregador ?? "Aguardando Motoboy",
+
+                // Endereço: Prioridade para os dados da logística
+                logistica?.EnderecoDestino ?? "Endereço em processamento (Na Cozinha)",
+
+                // Horários de Auditoria
+                logistica?.SaiuParaEntregaEm,
+                logistica?.EntregueEm
+            );
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "BFF: Erro crítico ao consolidar dados do Dashboard para o pedido {PedidoId}.", pedidoId);
+            return null;
+        }
+    }
+}
+
+
+Services\LogisticaService.cs:
+using DeliveryHub.Web.BFF.Integrations.Interfaces;
+using DeliveryHub.Web.BFF.Integrations.Responses;
+using DeliveryHub.Web.BFF.Services.Interfaces;
+
+namespace DeliveryHub.Web.BFF.Services;
+
+public class LogisticaService : ILogisticaService
+{
+    private readonly ILogisticaClient _logisticaClient;
+    private readonly ILogger<LogisticaService> _logger;
+
+    public LogisticaService(ILogisticaClient logisticaClient, ILogger<LogisticaService> logger)
+    {
+        _logisticaClient = logisticaClient;
+        _logger = logger;
+    }
+
+    public async Task<LogisticaResponse?> ObterStatusEntregaAsync(Guid pedidoId)
+    {
+        _logger.LogInformation("BFF: Buscando informações logísticas para o pedido {PedidoId}.", pedidoId);
+        return await _logisticaClient.ObterStatusEntregaAsync(pedidoId);
+    }
+
+    public async Task<bool> AtualizarStatusEntregaAsync(Guid pedidoId, int novoStatus)
+    {
+        _logger.LogInformation("BFF: Alterando status logístico do pedido {PedidoId} para {NovoStatus}.", pedidoId, novoStatus);
+
+        var sucesso = await _logisticaClient.AtualizarStatusEntregaAsync(pedidoId, novoStatus);
+
+        if (!sucesso)
+            _logger.LogWarning("BFF: Não foi possível atualizar o status logístico do pedido {PedidoId}.", pedidoId);
+
+        return sucesso;
+    }
+}
+
+
+Services\PagamentoService.cs:
+using DeliveryHub.Web.BFF.Integrations.Interfaces;
+using DeliveryHub.Web.BFF.Services.Interfaces;
+
+namespace DeliveryHub.Web.BFF.Services;
+
+public class PagamentoService : IPagamentoService
+{
+    private readonly IPagamentoClient _pagamentoClient;
+    private readonly ILogger<PagamentoService> _logger;
+
+    public PagamentoService(IPagamentoClient pagamentoClient, ILogger<PagamentoService> logger)
+    {
+        _pagamentoClient = pagamentoClient;
+        _logger = logger;
+    }
+
+    public async Task<bool> ConfirmarPagamentoAsync(Guid pagamentoId)
+    {
+        _logger.LogInformation("BFF: Iniciando fluxo de confirmação para o pagamento {PagamentoId}.", pagamentoId);
+
+        var sucesso = await _pagamentoClient.ConfirmarPagamento(pagamentoId);
+
+        if (!sucesso)
+        {
+            _logger.LogWarning("BFF: A confirmação do pagamento {PagamentoId} falhou no microsserviço.", pagamentoId);
+            return false;
+        }
+
+        _logger.LogInformation("BFF: Pagamento {PagamentoId} confirmado com sucesso.", pagamentoId);
+        return true;
+    }
+}
+
+
+Services\PedidoService.cs:
+using DeliveryHub.Web.BFF.DTOs;
+using DeliveryHub.Web.BFF.Integrations.Interfaces;
+using DeliveryHub.Web.BFF.Services.Interfaces;
+
+namespace DeliveryHub.Web.BFF.Services
+{
+    public class PedidoService : IPedidoService
+    {
+        private readonly IPedidoClient _pedidoClient;
+        private readonly ILogger<PedidoService> _logger;
+
+        public PedidoService(IPedidoClient pedidoClient, ILogger<PedidoService> logger)
+        {
+            _pedidoClient = pedidoClient;
+            _logger = logger;
+        }
+
+        public async Task<Guid?> CriarPedidoAsync(CriarPedidoDTO pedido)
+        {
+            _logger.LogInformation("BFF: Iniciando processo de criação de pedido para o cliente {ClienteNome}.", pedido.ClienteNome);
+
+            // Chama a integração (que já possui logs de rede e resiliência via Polly)
+            var pedidoId = await _pedidoClient.PostPedidoAsync(pedido);
+
+            if (pedidoId == null || pedidoId == Guid.Empty)
+            {
+                _logger.LogWarning("BFF: Falha na criação do pedido para o cliente {ClienteNome}. A API de origem não retornou um ID válido.",
+                    pedido.ClienteNome);
+                return null;
+            }
+
+            _logger.LogInformation("BFF: Pedido {PedidoId} criado e processado com sucesso para o cliente {ClienteNome}.",
+                pedidoId, pedido.ClienteNome);
+
+            return pedidoId;
+        }
+    }
+}
+
+
+Integrations\Interfaces\ICozinhaClient.cs:
+using DeliveryHub.Web.BFF.Integrations.Responses;
+
+namespace DeliveryHub.Web.BFF.Integrations.Interfaces
+{
+    public interface ICozinhaClient
+    {
+        Task<IEnumerable<CozinhaFilaResponse>> ObterFilaTrabalho();
+        Task<bool> IniciarPreparo(Guid pedidoId);
+        Task<bool> FinalizarPreparo(Guid pedidoId);
+    }
+}
+
+
+
+Integrations\Interfaces\ILogisticaClient.cs:
+using DeliveryHub.Web.BFF.Integrations.Responses;
+
+namespace DeliveryHub.Web.BFF.Integrations.Interfaces
+{
+    public interface ILogisticaClient
+    {
+        Task<LogisticaResponse?> ObterStatusEntregaAsync(Guid pedidoId);
+        
+        Task<bool> AtualizarStatusEntregaAsync(Guid pedidoId, int novoStatus);
+    }
+}
+
+
+
+Integrations\Interfaces\IPagamentoClient.cs:
+namespace DeliveryHub.Web.BFF.Integrations.Interfaces
+{
+    public interface IPagamentoClient
+    {
+        Task<bool> ConfirmarPagamento(Guid pagamentoId);
+    }
+}
+
+
+
+Integrations\Interfaces\IPedidoClient.cs:
+using DeliveryHub.Web.BFF.DTOs; // Adicione este using
+using DeliveryHub.Web.BFF.Integrations.Responses;
+
+namespace DeliveryHub.Web.BFF.Integrations.Interfaces;
+
+public interface IPedidoClient
+{
+    Task<PedidoResponse?> GetPedidoAsync(Guid id);
+
+    // Adicione esta linha:
+    Task<Guid?> PostPedidoAsync(CriarPedidoDTO pedido);
+}
+
+
+Integrations\Responses\CozinhaFilaResponse.cs:
+namespace DeliveryHub.Web.BFF.Integrations.Responses
+{
+    public record CozinhaFilaResponse(Guid PedidoId, string Cliente, List<string> Itens, string Status);
+
+}
+
+
+
+Integrations\Responses\LogisticaResponse.cs:
+namespace DeliveryHub.Web.BFF.Integrations.Responses;
+
+// Adaptamos este contrato para bater com o "EntregaDto" da sua API
+public record LogisticaResponse(
+    Guid Id,
+    Guid PedidoId,
+    string Status,
+    string EnderecoDestino,
+    string? NomeEntregador,      // Antes era MotoboyNome
+    string? VeiculoEntregador,   // Novo campo que sua API manda
+    DateTime CriadoEm,
+    DateTime? SaiuParaEntregaEm, // Antes era Saida
+    DateTime? EntregueEm         // Antes era Chegada
+);
+
+
+Integrations\Responses\PedidoResponse.cs:
+namespace DeliveryHub.Web.BFF.Integrations.Responses;
+
+public record PedidoResponse(
+    Guid Id,
+    string ClienteNome,
+    decimal ValorTotal,
+    string Status    
+);
+
+
+Services\Interfaces\ICozinhaService.cs:
+using DeliveryHub.Web.BFF.Integrations.Responses;
+
+namespace DeliveryHub.Web.BFF.Services.Interfaces
+{
+    public interface ICozinhaService
+    {
+        Task<IEnumerable<CozinhaFilaResponse>> ObterFilaTrabalhoAsync();
+        Task<bool> IniciarPreparoAsync(Guid pedidoId);
+        Task<bool> FinalizarPreparoAsync(Guid pedidoId);
+    }
+}
+
+
+Services\Interfaces\IDashboardService.cs:
+using DeliveryHub.Web.BFF.DTOs;
+
+namespace DeliveryHub.Web.BFF.Services.Interfaces
+{
+    public interface IDashboardService
+    {
+        Task<EntregaDetalhadaDTO?> ObterDadosConsolidadosAsync(Guid pedidoId);
+    }
+}
+
+
+Services\Interfaces\ILogisticaService.cs:
+using DeliveryHub.Web.BFF.Integrations.Responses;
+
+namespace DeliveryHub.Web.BFF.Services.Interfaces
+{
+    public interface ILogisticaService
+    {
+        Task<LogisticaResponse?> ObterStatusEntregaAsync(Guid pedidoId);
+        Task<bool> AtualizarStatusEntregaAsync(Guid pedidoId, int novoStatus);
+    }
+}
+
+
+Services\Interfaces\IPagamentoService.cs:
+namespace DeliveryHub.Web.BFF.Services.Interfaces
+{
+    public interface IPagamentoService
+    {
+        Task<bool> ConfirmarPagamentoAsync(Guid pagamentoId);
+    }
+}
+
+
+Services\Interfaces\IPedidoService.cs:
+using DeliveryHub.Web.BFF.DTOs;
+
+namespace DeliveryHub.Web.BFF.Services.Interfaces
+{
+    public interface IPedidoService
+    {
+        Task<Guid?> CriarPedidoAsync(CriarPedidoDTO pedido);
+    }
+}
+
+
+obj\Debug\net8.0\.NETCoreApp,Version=v8.0.AssemblyAttributes.cs:
+// <autogenerated />
+using System;
+using System.Reflection;
+[assembly: global::System.Runtime.Versioning.TargetFrameworkAttribute(".NETCoreApp,Version=v8.0", FrameworkDisplayName = ".NET 8.0")]
+
+
+
+obj\Debug\net8.0\DeliveryHub.Web.BFF.AssemblyInfo.cs:
+//------------------------------------------------------------------------------
+// <auto-generated>
+//     This code was generated by a tool.
+//     Runtime Version:4.0.30319.42000
+//
+//     Changes to this file may cause incorrect behavior and will be lost if
+//     the code is regenerated.
+// </auto-generated>
+//------------------------------------------------------------------------------
+
+using System;
+using System.Reflection;
+
+[assembly: System.Reflection.AssemblyCompanyAttribute("DeliveryHub.Web.BFF")]
+[assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
+[assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+6360029f72209a3e623fa60d84efde0823e1dbca")]
+[assembly: System.Reflection.AssemblyProductAttribute("DeliveryHub.Web.BFF")]
+[assembly: System.Reflection.AssemblyTitleAttribute("DeliveryHub.Web.BFF")]
+[assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
+
+// Generated by the MSBuild WriteCodeFragment class.
+
+
+
+
+obj\Debug\net8.0\DeliveryHub.Web.BFF.GlobalUsings.g.cs:
+// <auto-generated/>
+global using global::Microsoft.AspNetCore.Builder;
+global using global::Microsoft.AspNetCore.Hosting;
+global using global::Microsoft.AspNetCore.Http;
+global using global::Microsoft.AspNetCore.Routing;
+global using global::Microsoft.Extensions.Configuration;
+global using global::Microsoft.Extensions.DependencyInjection;
+global using global::Microsoft.Extensions.Hosting;
+global using global::Microsoft.Extensions.Logging;
+global using global::System;
+global using global::System.Collections.Generic;
+global using global::System.IO;
+global using global::System.Linq;
+global using global::System.Net.Http;
+global using global::System.Net.Http.Json;
+global using global::System.Threading;
+global using global::System.Threading.Tasks;
+
+
+
+obj\Debug\net8.0\DeliveryHub.Web.BFF.MvcApplicationPartsAssemblyInfo.cs:
+//------------------------------------------------------------------------------
+// <auto-generated>
+//     This code was generated by a tool.
+//     Runtime Version:4.0.30319.42000
+//
+//     Changes to this file may cause incorrect behavior and will be lost if
+//     the code is regenerated.
+// </auto-generated>
+//------------------------------------------------------------------------------
+
+using System;
+using System.Reflection;
+
+[assembly: Microsoft.AspNetCore.Mvc.ApplicationParts.ApplicationPartAttribute("Swashbuckle.AspNetCore.SwaggerGen")]
+
+// Generated by the MSBuild WriteCodeFragment class.
+
+
+
+

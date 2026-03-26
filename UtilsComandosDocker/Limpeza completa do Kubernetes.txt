@@ -1,0 +1,17 @@
+limpar kubernetes
+
+PowerShell
+
+# Remove tudo: Deployments, Services, Pods e Jobs
+kubectl delete all --all
+
+
+# Para todos os containers que estiverem rodando
+docker stop $(docker ps -aq)
+
+# Remove todos os containers
+docker rm $(docker ps -aq)
+
+# Limpeza profunda (Opcional): remove imagens não utilizadas e redes
+# CUIDADO: Isso apaga imagens de outros projetos também.
+docker system prune -a

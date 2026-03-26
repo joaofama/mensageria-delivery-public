@@ -1,0 +1,46 @@
+O que fazer agora:
+Salve o arquivo.
+
+Como alteramos código compilado (C#), é necessário reconstruir o container do BFF:
+
+PowerShell
+
+docker-compose up -d --build deliveryhub.web.bff
+Tente chamar o endpoint /fila novamente pelo Swagger do BFF. O erro 404 deve sumir!
+
+
+onde executo o comando: docker-compose up -d --build deliveryhub.web.bff?
+
+Você deve executar esse comando no Terminal (PowerShell, CMD ou Terminal do VS Code), mas o "pulo do gato" é o local (pasta) onde o terminal está aberto.
+
+Você precisa estar na Pasta Raiz da sua solução, exatamente no mesmo lugar onde está o arquivo docker-compose.yml.
+
+Como saber se você está no lugar certo?
+Abra o terminal.
+
+Digite ls (no PowerShell/Bash) ou dir (no CMD).
+
+Você precisa ver o arquivo docker-compose.yml na lista.
+
+A estrutura deve ser parecida com esta:
+
+Plaintext
+📂 DeliveryHub/  <--- SEU TERMINAL DEVE ESTAR AQUI
+│
+├── 📄 docker-compose.yml      <--- O arquivo mágico
+├── 📄 DeliveryHub.sln
+├── 📂 DeliveryHub.Web.BFF/
+├── 📂 DeliveryHub.Pedidos.API/
+└── ... (outras pastas)
+O Passo a Passo:
+Navegue até a pasta: Se você não estiver lá, use o comando cd (Change Directory). Exemplo:
+
+PowerShell
+cd C:\Users\JOAOFAMA\Projetos\DeliveryHub
+Confira: Digite ls e confirme que o docker-compose.yml apareceu.
+
+Execute o comando: Agora sim, rode a atualização apenas do BFF:
+
+PowerShell
+docker-compose up -d --build deliveryhub.web.bff
+Isso vai recompilar apenas o código C# do BFF (com a correção da rota), recriar a imagem Docker dele e substituir o container antigo. O resto do sistema (SQL, Rabbit, outras APIs) continuará rodando sem interrupção.

@@ -1,0 +1,67 @@
+agente conseguiu descobriu o problema sem debugar em tempo de execuçao, se eu quiser rodar local debugando como eu faria?
+
+Excelente pergunta! Essa é a transição de "SysAdmin" (olhar logs) para "Developer" (debugar linha a linha).
+
+Como sua arquitetura já está toda containerizada no Visual Studio, você tem uma ferramenta nativa poderosíssima chamada Visual Studio Container Tools.
+
+Você tem duas formas principais de fazer isso. Vou te mostrar a mais fácil e integrada (usando o Docker Compose pelo VS) e a mais rápida (rodando híbrido).
+
+Opção 1: Debugar TUDO via Docker (A Experiência "Full Stack")
+Essa é a opção mágica. O Visual Studio sobe o Docker Compose, mas "engata" o debugger dentro dos containers .NET automaticamente.
+
+Passo a Passo:
+
+Encontre o Projeto docker-compose: No seu Solution Explorer, você deve ter um projeto "especial" chamado docker-compose (ele tem um ícone de container).
+
+Defina como Startup Project: Clique com o botão direito nesse projeto docker-compose -> Set as Startup Project.
+
+Gerencie quem vai rodar (Opcional mas Recomendado): Debugar 9 containers ao mesmo tempo pode deixar seu PC lento. Você pode escolher quais containers quer debugar.
+
+Clique com o botão direito no projeto docker-compose -> Manage Docker Compose Launch Settings.
+
+Vai abrir uma janela. Você pode configurar, por exemplo, para subir o sqldata e o rabbitmq sem debugger (Start without debugging) e apenas a API que você quer testar com debugger.
+
+Coloque o Breakpoint: Vá no seu CozinhaClient.cs (aquele que acabamos de corrigir) e coloque um ponto vermelho (F9) na linha: var response = await _httpClient.PatchAsync(...)
+
+Aperte o Play (F5):
+
+O VS vai compilar tudo.
+
+Vai subir o docker-compose up para você.
+
+Vai abrir o navegador.
+
+Assim que você chamar a rota no Swagger, o VS vai parar a execução na linha exata, dentro do container!
+
+Opção 2: O Modo "Híbrido" (Mais Rápido)
+Às vezes você não quer subir o universo inteiro no Docker, quer apenas rodar o BFF rapidinho na sua máquina (Kestrel/IIS Express) enquanto o SQL e o Rabbit rodam no Docker.
+
+O Desafio: As Connection Strings.
+
+No Docker: O host do banco é sqldata.
+
+No Windows (Local): O host do banco é localhost,1433.
+
+Como fazer:
+
+Suba só a Infra: No terminal, suba apenas os serviços de base:
+
+PowerShell
+docker-compose up -d sqldata rabbitmq db-init
+Configure o BFF para rodar Local: No Visual Studio, clique com o botão direito no projeto DeliveryHub.Web.BFF -> Set as Startup Project.
+
+Ajuste o appsettings.Development.json: Como você vai rodar fora do Docker, o código não vai pegar as variáveis de ambiente do docker-compose.yml. Você precisa garantir que o JSON tenha os endereços apontando para localhost e para as portas expostas no docker (5007, 5147, etc).
+
+Exemplo no appsettings.Development.json do BFF:
+
+JSON
+"Services": {
+  "PedidosApi": "http://localhost:5007", // Porta externa do Docker
+  "CozinhaApi": "http://localhost:5147"
+}
+Aperte F5: Agora o BFF roda na sua máquina (super rápido) e conecta nos outros serviços que estão no Docker.
+
+🏆 Qual eu recomendo?
+Para o momento atual (que você está testando a integração completa): Vá na Opção 1.
+
+Ela garante que o ambiente de teste seja idêntico ao ambiente real. Você não corre o risco de "funcionar na minha máquina mas não no Docker" por causa de uma porta ou endereço errado.

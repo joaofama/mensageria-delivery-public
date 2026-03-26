@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>dotnet-DeliveryHub.Logistica.Worker-f432295c-e239-4f16-a4af-e9b9b2cefbd6</UserSecretsId>
+    <DockerDefaultTargetOS>Linux</DockerDefaultTargetOS>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MassTransit.RabbitMQ" Version="8.2.5" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
+    <PackageReference Include="Microsoft.VisualStudio.Azure.Containers.Tools.Targets" Version="1.22.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DeliveryHub.Contracts\DeliveryHub.Contracts.csproj" />
+    <ProjectReference Include="..\DeliveryHub.Logistica.Domain\DeliveryHub.Logistica.Domain.csproj" />
+    <ProjectReference Include="..\DeliveryHub.Logistica.Infrastructure\DeliveryHub.Logistica.Infrastructure.csproj" />
+  </ItemGroup>
+</Project>

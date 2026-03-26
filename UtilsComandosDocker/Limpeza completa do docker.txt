@@ -1,0 +1,15 @@
+Limpeza completa do docker.
+
+Parar e remover todos os containers:
+docker stop $(docker ps -aq)
+docker rm $(docker ps -aq)
+
+Remover todas as imagens:
+docker rmi $(docker images -q) -f
+
+Remover todos os volumes (Limpando os Bancos SQL):
+docker volume rm $(docker volume ls -q)
+
+Limpar redes customizadas:
+docker network prune -f
+docker system prune -a --volumes -f

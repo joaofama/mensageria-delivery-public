@@ -1,0 +1,62 @@
+## =========================================================================
+## 1. SEGURANÇA E SEGREDOS (CRÍTICO)
+## =========================================================================
+# Ignora o arquivo com as senhas reais
+.env
+
+# Ignora variações locais que você possa criar
+.env.local
+.env.development
+.env.test
+
+# Ignora User Secrets do .NET (se usar no futuro)
+secrets.json
+
+# Ignora certificados digitais (para não vazar chaves privadas)
+*.pfx
+*.p12
+*.pem
+
+## =========================================================================
+## 2. CONFIGURAÇÕES DE AMBIENTE (.NET)
+## =========================================================================
+# Mantemos o appsettings.json (estrutura base), mas ignoramos as overrides
+appsettings.Development.json
+appsettings.Production.json
+appsettings.Local.json
+appsettings.Staging.json
+
+## =========================================================================
+## 3. BUILD E DEPENDÊNCIAS (.NET)
+## =========================================================================
+[Bb]in/
+[Oo]bj/
+[Tt]est[Rr]esults/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# Visual Studio cache e configurações locais
+.vs/
+.vscode/
+
+## =========================================================================
+## 4. DOCKER
+## =========================================================================
+# Ignora configurações locais de override (se você criar para testar algo específico)
+docker-compose.override.yml
+
+## =========================================================================
+## 5. SISTEMA OPERACIONAL E LOGS
+## =========================================================================
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Mac (caso alguém da equipe use)
+.DS_Store
+
+# Logs gerais
+*.log
